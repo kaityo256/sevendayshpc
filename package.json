@@ -12,9 +12,9 @@
     "check": "npm run check:astro && npm run build && npm run check:site"
   },
   "dependencies": {
-    "@astrojs/markdown-remark": "7.3.5",
-    "@astrojs/starlight": "0.42.8",
-    "astro": "7.4.12"
+    "@astrojs/markdown-remark": "7.3.10",
+    "@astrojs/starlight": "0.43.2",
+    "astro": "7.4.13"
   },
   "engines": {
     "node": ">=22.12.0"
