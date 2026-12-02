@@ -1,0 +1,64 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Read verified Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3
+
+      - name: Merge minor and patch updates after the site check passes
+        if: steps.metadata.outputs.update-type == 'version-update:semver-minor' || steps.metadata.outputs.update-type == 'version-update:semver-patch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          result=pending
+          for attempt in {1..90}; do
+            current_sha="$(gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json headRefOid,state --jq 'select(.state == "OPEN") | .headRefOid')"
+            if [[ "$current_sha" != "$HEAD_SHA" ]]; then
+              echo "PR head changed or PR closed; a new event will handle it."
+              exit 0
+            fi
+
+            result="$(gh api -X GET "repos/$GH_REPO/actions/workflows/pages.yml/runs" -f head_sha="$HEAD_SHA" -f event=pull_request --jq '[.workflow_runs[]] | sort_by(.created_at) | last | .conclusion // "pending"')"
+            case "$result" in
+              success) break ;;
+              failure|cancelled|timed_out|action_required)
+                echo "PR site check ended with: $result"
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+
+          if [[ "$result" != success ]]; then
+            echo "PR site check did not finish successfully within 15 minutes."
+            exit 1
+          fi
+
+          gh pr merge "$PR_NUMBER" --repo "$GH_REPO" --squash --match-head-commit "$HEAD_SHA"
+          gh workflow run pages.yml --repo "$GH_REPO" --ref main
